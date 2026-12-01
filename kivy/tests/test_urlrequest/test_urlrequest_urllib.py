@@ -468,3 +468,31 @@ def test_file_path(kivy_clock, httpserver, tmp_path):
     assert obj.queue[-1][1] == 'success'
     assert out_path.exists()
     assert out_path.read_bytes() == body
+@pytest.mark.parametrize('via_proxy', [False, True])
+@pytest.mark.parametrize(('suffix', 'target'), [
+    ('/path;part?q=x%23y#fragment', '/path;part?q=x%23y'),
+    ('?q=value#fragment', '/?q=value'),
+    ('#fragment', '/'),
+    ('/path%23literal?q=%23', '/path%23literal?q=%23'),
+])
+@pytest.mark.timeout(30)
+def test_http_request_target(kivy_clock, httpserver, via_proxy, suffix, target):
+    import re
+    from werkzeug.wrappers import Response
+
+    httpserver.expect_request(re.compile('.*')).respond_with_handler(
+        lambda request: Response(request.environ['RAW_URI'], mimetype='text/plain'))
+    kwargs = {}
+    authority = httpserver.url_for('/').rstrip('/')
+    if via_proxy:
+        authority = 'http://origin.invalid'
+        kwargs = {'proxy_host': httpserver.host, 'proxy_port': httpserver.port}
+        target = authority + target
+    events = UrlRequestQueue()
+    request = UrlRequest(
+        authority + suffix, on_success=events._on_success,
+        on_failure=events._on_failure, on_error=events._on_error, **kwargs)
+    wait_for_terminal_event(kivy_clock, events.queue)
+    assert request.error is None
+    assert request.resp_status == 200
+    assert request.result == target

@@ -644,14 +644,9 @@ class UrlRequestUrllib(UrlRequestBase):
         # translate scheme to connection class
         cls = self._get_connection_for_scheme(parse.scheme)
 
-        # reconstruct path to pass on the request
-        path = parse.path
-        if parse.params:
-            path += ';' + parse.params
-        if parse.query:
-            path += '?' + parse.query
-        if parse.fragment:
-            path += '#' + parse.fragment
+        # A request target has a nonempty path and excludes the fragment.
+        target = parse._replace(path=parse.path or '/', fragment='')
+        path = urlunparse(target._replace(scheme='', netloc=''))
 
         # create connection instance
         args = {}
@@ -679,7 +674,7 @@ class UrlRequestUrllib(UrlRequestBase):
             if parse.scheme == 'https':
                 req.set_tunnel(host, port, self._proxy_headers)
             else:
-                path = urlunparse(parse)
+                path = urlunparse(target)
         else:
             req = cls(host, port, **args)
 
