@@ -2,7 +2,7 @@
 UrlRequest tests
 ================
 
-These tests exercise the ``urllib``-backed UrlRequest implementation
+These tests primarily exercise the ``urllib``-backed UrlRequest implementation
 against a local ``pytest-httpserver`` instance instead of public services
 like ``httpbin.org``. Running everything in-process makes the suite both
 fast and deterministic, eliminating the historical CI flakiness that
@@ -468,3 +468,59 @@ def test_file_path(kivy_clock, httpserver, tmp_path):
     assert obj.queue[-1][1] == 'success'
     assert out_path.exists()
     assert out_path.read_bytes() == body
+
+
+@pytest.mark.parametrize('backend', ['urllib', 'requests'])
+@pytest.mark.parametrize('source', [
+    'config', 'argument', 'header', 'lowercase_header', 'mixed_header',
+    'bytes_header',
+    'missing_option', 'missing_section',
+])
+@pytest.mark.timeout(30)
+def test_configured_user_agent(kivy_clock, httpserver, monkeypatch, backend, source):
+    from kivy.config import ConfigParser
+    from kivy.network import urlrequest
+    from werkzeug.wrappers import Response
+
+    config = ConfigParser()
+    if source != 'missing_section':
+        config.add_section('network')
+        if source != 'missing_option':
+            config.set('network', 'useragent', 'configured-agent')
+    monkeypatch.setattr(urlrequest, 'Config', config)
+    httpserver.expect_request('/agent').respond_with_handler(
+        lambda request: Response(
+            json.dumps(request.headers.getlist('User-Agent')),
+            mimetype='application/json'))
+    kwargs = {}
+    expected = 'configured-agent'
+    if source == 'argument':
+        kwargs['user_agent'] = 'argument-agent'
+        expected = 'argument-agent'
+    elif source in ('header', 'lowercase_header', 'mixed_header', 'bytes_header'):
+        names = {
+            'header': 'User-Agent',
+            'lowercase_header': 'user-agent',
+            'mixed_header': 'UsEr-AgEnT',
+            'bytes_header': b'UsEr-AgEnT',
+        }
+        kwargs.update(
+            user_agent='argument-agent',
+            req_headers={names[source]: 'header-agent'},
+        )
+        expected = 'header-agent'
+    classes = {
+        'urllib': urlrequest.UrlRequestUrllib,
+        'requests': urlrequest.UrlRequestRequests,
+    }
+    events = UrlRequestQueue()
+    request = classes[backend](
+        httpserver.url_for('/agent'), on_success=events._on_success,
+        on_failure=events._on_failure, on_error=events._on_error, **kwargs)
+    wait_for_terminal_event(kivy_clock, events.queue)
+    assert request.error is None
+    assert request.resp_status == 200
+    if source in ('missing_option', 'missing_section'):
+        assert 'configured-agent' not in request.result
+    else:
+        assert request.result == [expected]

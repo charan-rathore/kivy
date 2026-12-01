@@ -254,15 +254,14 @@ class UrlRequestBase(Thread):
         user_agent = self._user_agent
         cookies = self._cookies
 
-        if user_agent:
-            req_headers.setdefault('User-Agent', user_agent)
-
-        elif (
-            Config.has_section('network')
-            and 'useragent' in Config.items('network')
+        if not any(
+            name.lower() in ('user-agent', b'user-agent')
+            for name in req_headers
         ):
-            useragent = Config.get('network', 'useragent')
-            req_headers.setdefault('User-Agent', useragent)
+            if user_agent:
+                req_headers['User-Agent'] = user_agent
+            elif Config.has_option('network', 'useragent'):
+                req_headers['User-Agent'] = Config.get('network', 'useragent')
 
         if cookies:
             req_headers.setdefault("Cookie", cookies)
