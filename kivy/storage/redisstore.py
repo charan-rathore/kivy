@@ -64,10 +64,14 @@ class RedisStore(AbstractStore):
         key = self.prefix + '.d.' + key
         if not self.r.exists(key):
             raise KeyError(key)
-        result = self.r.hgetall(key)
-        for k in result.keys():
-            result[k] = loads(result[k])
-        return result
+        return self._decode_record(self.r.hgetall(key))
+
+    def _decode_record(self, record):
+        encoder = self.r.get_encoder()
+        return {
+            encoder.decode(field, force=True): loads(value)
+            for field, value in record.items()
+        }
 
     def store_put(self, key, values):
         key = self.prefix + '.d.' + key
@@ -85,18 +89,22 @@ class RedisStore(AbstractStore):
         return self.r.delete(key)
 
     def store_keys(self):
-        z = len(self.prefix + '.d.')
-        return [x[z:] for x in self.r.keys(self.prefix + '.d.*')]
+        prefix = self.prefix + '.d.'
+        encoder = self.r.get_encoder()
+        return [
+            encoder.decode(key, force=True)[len(prefix):]
+            for key in self.r.keys(prefix + '*')
+        ]
 
     def store_find(self, filters):
-        fkeys = filters.keys()
-        fvalues = filters.values()
+        fkeys = list(filters)
+        fvalues = list(filters.values())
         for key in self.store_keys():
             skey = self.prefix + '.d.' + key
-            svalues = self.r.hmget(skey, fkeys)
-            if None in svalues:
-                continue
-            svalues = [loads(x) for x in svalues]
-            if fvalues != svalues:
-                continue
-            yield key, self.r.hgetall(skey)
+            if filters:
+                stored = self.r.hmget(skey, fkeys)
+                if None in stored or fvalues != [loads(value) for value in stored]:
+                    continue
+            record = self.r.hgetall(skey)
+            if record:
+                yield key, self._decode_record(record)
